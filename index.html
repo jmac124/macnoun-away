@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f2a5c">
-<meta name="app-build" content="2026-12-21.1">
+<meta name="app-build" content="2026-12-21.2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="MacNoun Away">
@@ -1447,16 +1447,35 @@ async function unpackBig(code) {
   const st = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   return JSON.parse(await new Response(st).text());
 }
-// at home: copy the budget (last 13 months of entries) for MacNoun Away
-$("awayCopy").addEventListener("click", async () => {
-  if (!loaded) return;
-  const since = addMonth(thisMonth(), -13) + "-01";
+// at home: copy the budget (last 13 months of entries) for MacNoun Away.
+// Safari only copies during the tap itself, so the copy is prepared beforehand.
+let awayCodeReady = "", awayCodeRev = -2;
+async function prepAwayCode() {
+  if (AWAY || !loaded || awayCodeRev === rev) return;
+  const since = addMonth(thisMonth(), -13) + "-01", at = rev;
   const code = await packBig({v: 2, at: new Date().toISOString(), nas: location.origin + location.pathname, setup: D.setup, plans: D.plans, balances: D.balances, auto_from: D.auto_from,
     tx: D.tx.filter(t => t.date >= since).map(t => Object.assign({}, t, {photo: ""}))});
-  const ta = $("awayCode"); ta.hidden = false; ta.value = code;
-  ta.focus(); ta.select(); ta.setSelectionRange(0, code.length);
+  awayCodeReady = code; awayCodeRev = at;
+}
+function copyFromBox(ta, text) {
+  ta.hidden = false; ta.value = text;
+  ta.removeAttribute("readonly");           // iPhone selects editable text more reliably
+  ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
   let ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
-  $("awayMsg").textContent = (ok ? "Copied." : "Select all the text in the box and copy it.") + " In MacNoun Away, open Settings and tap Update from MacNoun Budget.";
+  ta.setAttribute("readonly", ""); ta.blur();
+  return ok;
+}
+$("awayCopy").addEventListener("click", () => {
+  if (!loaded) return;
+  if (!awayCodeReady || awayCodeRev !== rev) {
+    $("awayMsg").textContent = "Getting your budget ready. Tap Copy again in a second.";
+    prepAwayCode().then(() => { $("awayMsg").textContent = "Ready. Tap Copy budget for MacNoun Away again."; });
+    return;
+  }
+  const ok = copyFromBox($("awayCode"), awayCodeReady);
+  $("awayMsg").textContent = ok
+    ? "Copied. In MacNoun Away, open Settings and tap Update from MacNoun Budget."
+    : "Couldn't copy by itself. Press and hold the text in the box, tap Select All, then Copy. Then paste it in MacNoun Away under Settings.";
 });
 
 /* ---------- away mode: this same app on GitHub, working from a copy on the phone ---------- */
@@ -1525,9 +1544,14 @@ function awaySend() {
   location.href = url.toString();
 }
 async function applySnapshot(code) {
+  const clean = String(code || "").replace(/\s+/g, "");
+  const say = m => { $("awayPasteMsg").textContent = m; toast(m); };
+  if (/MNA1:/.test(clean)) { say("That's the old code from an earlier MacNoun Budget. Update MacNoun Budget on the NAS first (its Settings should say Version 2026-12-21.2 or later), then copy again."); return false; }
+  if (!/MNB[12]:/.test(clean)) { say("That isn't a copy from MacNoun Budget. In MacNoun Budget, tap Copy budget for MacNoun Away, then try again."); return false; }
+  if (/MNB2:/.test(clean) && !window.DecompressionStream) { say("This phone's software is too old to read the copy. Update iOS, then try again."); return false; }
   let snap;
-  try { snap = await unpackBig(code); } catch (e) { snap = null; }
-  if (!snap || !snap.setup || !Array.isArray(snap.tx)) { $("awayPasteMsg").textContent = "That doesn't look like a copy from MacNoun Budget. Copy it again there."; return false; }
+  try { snap = await unpackBig(clean); } catch (e) { snap = null; }
+  if (!snap || !snap.setup || !Array.isArray(snap.tx)) { say("The copy was cut off. Copy it again in MacNoun Budget and paste the whole thing."); return false; }
   const ch = awChanges(), at = Date.parse(snap.at) || Date.now(), ids = awSnapIds(snap);
   // changes that were sent before this copy was made are now in it
   if (ch.sentAt && at > ch.sentAt) { for (const id in ch.up) if ((ch.up[id]._t || 0) <= ch.sentAt) delete ch.up[id]; ch.del = ch.del.filter(d => (d._t || 0) > ch.sentAt); ch.sentAt = 0; }
@@ -1551,10 +1575,11 @@ if (AWAY) {
   $("awayPasteBtn").addEventListener("click", async () => {
     let text = $("awayPaste").value.trim();
     if (!text && navigator.clipboard && navigator.clipboard.readText) { try { text = (await navigator.clipboard.readText()).trim(); } catch (e) {} }
-    if (!text) { $("awayPasteMsg").textContent = "Paste the code from MacNoun Budget into the box, then tap Update again."; $("awayPaste").focus(); return; }
+    if (!text) { $("awayPasteMsg").textContent = "Press and hold in the box below and tap Paste."; $("awayPaste").focus(); return; }
+    $("awayPasteMsg").textContent = "Reading the copy…";
     await applySnapshot(text);
   });
-  $("awayPaste").addEventListener("input", () => { if (/MNB[12]:/.test($("awayPaste").value)) applySnapshot($("awayPaste").value); });
+  $("awayPaste").addEventListener("input", () => { const v = $("awayPaste").value; if (/MN[AB][12]:/.test(v)) applySnapshot(v); });
   $("awayNas").value = awNas();
   $("awayNas").addEventListener("change", () => { const v = $("awayNas").value.trim(); try { new URL(v); awSet(AW.nas, v); $("awayPasteMsg").textContent = "Address saved."; } catch (e) { $("awayPasteMsg").textContent = "That address isn't valid."; } });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
@@ -1572,7 +1597,8 @@ function drawAi(st) {
   $("keyRemove").hidden = st.key_source !== "app";
 }
 async function openSettings() {
-  $("setBox").classList.add("show"); $("keyMsg").textContent = ""; $("keyIn").value = ""; $("byIn").value = me; $("reviewAllIn").checked = reviewAll;
+  $("setBox").classList.add("show");
+  if (!AWAY) { $("awayMsg").textContent = ""; prepAwayCode(); } $("keyMsg").textContent = ""; $("keyIn").value = ""; $("byIn").value = me; $("reviewAllIn").checked = reviewAll;
   try { const st = await api("settings"); drawAi(st); $("signOut").hidden = !st.auth_required; } catch (e) { $("aiStatus").textContent = e.message || "Can't reach the NAS."; }
 }
 $("setBtn").addEventListener("click", openSettings);
