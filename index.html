@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f2a5c">
-<meta name="app-build" content="2026-12-21.2">
+<meta name="app-build" content="2026-12-21.3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="MacNoun Away">
@@ -282,7 +282,7 @@ html.away .athome,html.away #snapBtn,html.away #libBtn{display:none!important}
     <h4>MacNoun Away</h4>
     <p class="hint small" id="awayInfo"></p>
     <div class="datarow"><button class="btn" type="button" id="awayPasteBtn">Update from MacNoun Budget</button><button class="btn" type="button" id="awaySendBtn">Send changes</button></div>
-    <textarea id="awayPaste" rows="3" class="codebox" placeholder="Or paste the code from MacNoun Budget here" spellcheck="false"></textarea>
+    <textarea id="awayPaste" rows="3" class="codebox" placeholder="Or paste the code from MacNoun Budget here" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
     <p class="hint small" id="awayPasteMsg" role="status"></p>
     <label>MacNoun Budget address<input id="awayNas" type="url" inputmode="url" spellcheck="false"></label>
     <p class="hint small">Where your changes are sent when you're home.</p>
@@ -1440,9 +1440,11 @@ async function packBig(obj) {
   return "MNB1:" + b64u(new TextEncoder().encode(json));
 }
 async function unpackBig(code) {
-  const m = String(code || "").match(/MNB([12]):([A-Za-z0-9_-]+)/);
+  // forgiving: ignores spaces and line breaks, and dashes the phone turned into long dashes
+  const raw = String(code || "").replace(/\u2014/g, "--").replace(/[\u2010-\u2013\u2212]/g, "-");
+  const m = raw.match(/MNB([12]):([\s\S]*)/);
   if (!m) return null;
-  const bytes = unb64u(m[2]);
+  const bytes = unb64u(m[2].replace(/[^A-Za-z0-9_-]/g, ""));
   if (m[1] === "1") return JSON.parse(new TextDecoder().decode(bytes));
   const st = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   return JSON.parse(await new Response(st).text());
